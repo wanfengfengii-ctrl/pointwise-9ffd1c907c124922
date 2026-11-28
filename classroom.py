@@ -88,6 +88,179 @@ def workday(directory, *, emit=False):
     return document
 
 
+def pass_workday(directory, *, emit=False):
+    """Exercise one sponsored pass: two stations listen once, then close."""
+    data = decode(SAMPLE.read_bytes())
+    class_id = data['session']['class_id']
+    directory = Path(directory)
+    console_db = directory / 'console.sqlite'
+    terminal_paths = {key: directory / f'{key}.sqlite' for key in ('A', 'B')}
+
+    def start(stack):
+        terminals = {key: stack.enter_context(running(serve_terminal(path, key)))
+                     for key, path in terminal_paths.items()}
+        return terminals, stack.enter_context(running(serve_console(console_db, terminals)))
+
+    with ExitStack() as stack:
+        terminals, console = start(stack)
+        _successful(console, '/session', **data['session'])
+        _successful(console, '/revision', class_id=class_id, **data['revision'])
+        _successful(console, '/edition', class_id=class_id, revision=data['revision']['revision'], edition_no='E1')
+        _successful(console, '/publish', edition_no='E1', issue_no='I1', total=1, allocation={'A': 1, 'B': 0})
+        for station_id in terminals:
+            _successful(console, '/load', issue_no='I1', station_id=station_id)
+        opened = _successful(console, '/pass/open', issue_no='I1', pass_no='L1', sponsor='A',
+                             segments={'A': 'P1', 'B': 'P2'})
+        ticket = opened['ticket']
+
+        def pass_listen(station_id, request_no):
+            return _successful(terminals[station_id], '/pass/listen', station_id=station_id,
+                               ticket=ticket, request_no=request_no)
+
+        # B may go first; each station redeems its own frozen segment once.
+        receipt_b = pass_listen('B', 'B1')
+        receipt_a = pass_listen('A', 'A1')
+        for station_id, address in terminals.items():
+            _successful(address, '/end', station_id=station_id, class_id=class_id, issue_no='I1')
+            batch = _successful(address, '/receipts', station_id=station_id, class_id=class_id)
+            for receipt in batch['receipts']:
+                _successful(console, '/intake', issue_no='I1', receipt=receipt)
+        document = _successful(console, '/seal', class_id=class_id, issue_no='I1', close_no='K1')
+
+    with ExitStack() as stack:
+        _, console = start(stack)
+        reopened = _successful(console, '/close', close_no='K1')
+    record = {
+        'case_id': 'DUAL_PASS.used',
+        'opened': opened,
+        'receipts': {'B': receipt_b, 'A': receipt_a},
+        'pass': document['pass'],
+        'charged': document['totals']['charged'],
+        'used': document['totals']['used'],
+        'reopened': reopened == document,
+    }
+    if emit:
+        print('POINTWISE_PASS ' + dump(record))
+    return document
+
+
+def refund_workday(directory, *, emit=False):
+    """Open a pass on a fresh library, prove a lost reply then refuse refund."""
+    from protocol import Unavailable
+    from tests.support import StationLink
+
+    data = decode(SAMPLE.read_bytes())
+    class_id = data['session']['class_id']
+    directory = Path(directory)
+    console_db = directory / 'console.sqlite'
+    terminal_paths = {key: directory / f'{key}.sqlite' for key in ('A', 'B')}
+
+    def start(stack):
+        terminals = {key: stack.enter_context(running(serve_terminal(path, key)))
+                     for key, path in terminal_paths.items()}
+        return terminals, stack.enter_context(running(serve_console(console_db, terminals)))
+
+    with ExitStack() as stack:
+        terminals, console = start(stack)
+        _successful(console, '/session', **data['session'])
+        _successful(console, '/revision', class_id=class_id, **data['revision'])
+        _successful(console, '/edition', class_id=class_id, revision=data['revision']['revision'], edition_no='E1')
+        _successful(console, '/publish', edition_no='E1', issue_no='I1', total=1, allocation={'A': 1, 'B': 0})
+        for station_id in terminals:
+            _successful(console, '/load', issue_no='I1', station_id=station_id)
+        opened = _successful(console, '/pass/open', issue_no='I1', pass_no='L1', sponsor='A',
+                             segments={'A': 'P1', 'B': 'P2'})
+        ticket = opened['ticket']
+        relay = StationLink(terminals['B'])
+        relay.drop_reply.add('/pass/listen')
+        with running(relay.server()) as address:
+            try:
+                request_json(address, '/pass/listen',
+                             {'station_id': 'B', 'ticket': ticket, 'request_no': 'B1'})
+            except Unavailable:
+                pass
+        lost = _successful(terminals['B'], '/receipt', station_id='B', class_id=class_id, request_no='B1')
+        replay = _successful(terminals['B'], '/pass/state', station_id='B', class_id=class_id, pass_no='L1')
+        for station_id, address in terminals.items():
+            _successful(address, '/end', station_id=station_id, class_id=class_id, issue_no='I1')
+            batch = _successful(address, '/receipts', station_id=station_id, class_id=class_id)
+            for receipt in batch['receipts']:
+                _successful(console, '/intake', issue_no='I1', receipt=receipt)
+        refusal = _successful(console, '/pass/refund', pass_no='L1', refund_no='R1')
+        document = _successful(console, '/seal', class_id=class_id, issue_no='I1', close_no='K1')
+    record = {
+        'case_id': 'DUAL_PASS.lost_reply',
+        'opened': opened,
+        'lost_reply': lost,
+        'replayed': replay,
+        'refund': refusal,
+        'pass': document['pass'],
+        'charged': document['totals']['charged'],
+        'used': document['totals']['used'],
+    }
+    if emit:
+        print('POINTWISE_PASS ' + dump(record))
+    return record
+
+
+def zero_use_refund(directory, *, emit=False):
+    """Open a pass, show missing-evidence pending, then refund after both end."""
+    from tests.support import StationLink
+
+    data = decode(SAMPLE.read_bytes())
+    class_id = data['session']['class_id']
+    directory = Path(directory)
+    console_db = directory / 'console.sqlite'
+    terminal_paths = {key: directory / f'{key}.sqlite' for key in ('A', 'B')}
+
+    def start(stack):
+        terminals = {key: stack.enter_context(running(serve_terminal(path, key)))
+                     for key, path in terminal_paths.items()}
+        links = {key: StationLink(terminal) for key, terminal in terminals.items()}
+        addresses = {key: stack.enter_context(running(link.server())) for key, link in links.items()}
+        return terminals, links, stack.enter_context(running(serve_console(console_db, addresses)))
+
+    with ExitStack() as stack:
+        terminals, links, console = start(stack)
+        _successful(console, '/session', **data['session'])
+        _successful(console, '/revision', class_id=class_id, **data['revision'])
+        _successful(console, '/edition', class_id=class_id, revision=data['revision']['revision'], edition_no='E1')
+        _successful(console, '/publish', edition_no='E1', issue_no='I1', total=1, allocation={'A': 1, 'B': 0})
+        for station_id in terminals:
+            _successful(console, '/load', issue_no='I1', station_id=station_id)
+        opened = _successful(console, '/pass/open', issue_no='I1', pass_no='L1', sponsor='A',
+                             segments={'A': 'P1', 'B': 'P2'})
+        ticket = opened['ticket']
+        # B's evidence cannot be collected yet: the request stays pending.
+        links['B'].block.add('/pass/state')
+        pending = _successful(console, '/pass/refund', pass_no='L1', refund_no='R1')
+        links['B'].block.discard('/pass/state')
+        # Both end unused, so neither can take a first listen any more.
+        for station_id, address in terminals.items():
+            _successful(address, '/end', station_id=station_id, class_id=class_id, issue_no='I1')
+        refunded = _successful(console, '/pass/refund', pass_no='L1', refund_no='R1')
+        late_b = request_json(terminals['B'], '/pass/listen',
+                              {'station_id': 'B', 'ticket': ticket, 'request_no': 'B1'})
+        late_a = request_json(terminals['A'], '/pass/listen',
+                              {'station_id': 'A', 'ticket': ticket, 'request_no': 'A1'})
+        balance = _successful(terminals['A'], '/balance', station_id='A', class_id=class_id)
+        document = _successful(console, '/seal', class_id=class_id, issue_no='I1', close_no='K1')
+    record = {
+        'case_id': 'DUAL_PASS.zero_use_refund',
+        'opened': opened,
+        'pending_before_evidence': pending,
+        'refund': refunded,
+        'late_first_listen': {'B': late_b, 'A': late_a},
+        'sponsor_balance': balance,
+        'pass': document['pass'],
+        'charged': document['totals']['charged'],
+        'used': document['totals']['used'],
+    }
+    if emit:
+        print('POINTWISE_PASS ' + dump(record))
+    return record
+
+
 def main():
     parser = argparse.ArgumentParser(description='榆巷社区配音教室试听服务')
     commands = parser.add_subparsers(dest='command', required=True)
@@ -101,10 +274,25 @@ def main():
     console.add_argument('--station', action='append', required=True, metavar='ID=URL')
     console.add_argument('--sample', action='store_true')
     commands.add_parser('demo')
+    commands.add_parser('pass-demo')
     args = parser.parse_args()
     if args.command == 'demo':
         with TemporaryDirectory() as directory:
             workday(directory, emit=True)
+        with TemporaryDirectory() as directory:
+            pass_workday(directory, emit=True)
+        with TemporaryDirectory() as directory:
+            refund_workday(directory, emit=True)
+        with TemporaryDirectory() as directory:
+            zero_use_refund(directory, emit=True)
+        return
+    if args.command == 'pass-demo':
+        with TemporaryDirectory() as directory:
+            pass_workday(directory, emit=True)
+        with TemporaryDirectory() as directory:
+            refund_workday(directory, emit=True)
+        with TemporaryDirectory() as directory:
+            zero_use_refund(directory, emit=True)
         return
     if args.command == 'terminal':
         server = serve_terminal(args.database, args.station_id, args.port)

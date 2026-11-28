@@ -42,6 +42,8 @@ def seal(path, read_ends, class_id, issue_no, close_no):
             return {**report, 'close_no': close_no}
         document = asdict(CloseDocument(close_no, class_id, issue_no, current_issue['edition_no'],
                                         report['totals'], report['transfers']))
+        if report.get('pass') is not None:
+            document['pass'] = report['pass']
         document['receipt'] = {'close_no': close_no, 'issue_no': issue_no, 'class_id': class_id}
         conn.execute('UPDATE closures SET body = ? WHERE close_no = ?', (dump(document), close_no))
         return document

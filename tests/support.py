@@ -149,3 +149,20 @@ class Rig:
 
     def seal(self, **changes):
         return self.ctl('/seal', **{'class_id': 'C1', 'issue_no': 'I1', 'close_no': 'K1', **changes})
+
+    def open_pass(self, expected=200, **changes):
+        return self.ctl('/pass/open', expected,
+                        **{'issue_no': 'I1', 'pass_no': 'L1', 'sponsor': 'A',
+                           'segments': {'A': 'P1', 'B': 'P2'}, **changes})
+
+    def pass_listen(self, station, no, ticket=None, expected=200):
+        return self.terminal(station, '/pass/listen', expected, ticket=ticket or self.ticket(), request_no=no)
+
+    def ticket(self):
+        return self.open_pass()['ticket']
+
+    def refund(self, expected=200, **changes):
+        return self.ctl('/pass/refund', expected, **{'pass_no': 'L1', 'refund_no': 'R1', **changes})
+
+    def pass_status(self, pass_no='L1'):
+        return self.ctl('/pass/status', pass_no=pass_no)

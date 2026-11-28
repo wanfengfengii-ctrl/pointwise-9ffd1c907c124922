@@ -5,6 +5,9 @@ from close.intake import initialize_intake_store, intake
 from close.lookup import close_lookup
 from close.seal import initialize_close_store, seal
 from issue.lookup import find_issue
+from issue.passbook import (
+    initialize_pass_store, open_pass, pass_status, refund_pass,
+)
 from issue.publish import initialize_issue_store, publish_issue
 from lesson.edition import freeze_edition, get_edition
 from lesson.revisions import read_revision, save_revision
@@ -23,6 +26,7 @@ def initialize_console(path, *, sample=False):
     with database(path, write=True) as conn:
         initialize_lesson_store(conn)
         initialize_issue_store(conn)
+        initialize_pass_store(conn)
         initialize_transfer_store(conn)
         initialize_intake_store(conn)
         initialize_close_store(conn)
@@ -105,5 +109,9 @@ def serve_console(path, stations, port=0, *, sample=False):
         '/intake': route(stored(path, intake, write=True), 'issue_no', 'receipt'),
         '/seal': route(lambda *args: seal(path, end_records, *args), 'class_id', 'issue_no', 'close_no'),
         '/close': route(read(close_lookup, 'close_not_found'), 'close_no'),
+        '/pass/open': route(lambda *args: open_pass(path, station_call, *args),
+                            'issue_no', 'pass_no', 'sponsor', 'segments'),
+        '/pass/refund': route(lambda *args: refund_pass(path, station_call, *args), 'pass_no', 'refund_no'),
+        '/pass/status': route(stored(path, pass_status, write=False), 'pass_no'),
     }
     return json_server(routes, port)

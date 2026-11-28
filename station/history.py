@@ -4,6 +4,9 @@ from dataclasses import asdict, dataclass
 from protocol import Problem, body_at, dump, identity, units
 
 
+RECEIPT_FIELDS = {'class_id', 'issue_no', 'station_id', 'request_no', 'segment_id', 'seq', 'origin'}
+
+
 @dataclass(frozen=True)
 class ListenReceipt:
     class_id: str
@@ -16,14 +19,22 @@ class ListenReceipt:
 
     @classmethod
     def from_payload(cls, payload):
-        fields = {'class_id', 'issue_no', 'station_id', 'request_no', 'segment_id', 'seq', 'origin'}
-        if not isinstance(payload, dict) or payload.keys() != fields or not isinstance(payload['origin'], dict):
-            raise Problem(400, 'invalid_listen_receipt')
-        result = cls(**payload)
-        for value in (result.class_id, result.issue_no, result.station_id, result.request_no, result.segment_id):
-            identity(value)
-        units(result.seq, minimum=1)
-        return result
+        return parse_receipt(payload)[0]
+
+
+def parse_receipt(payload):
+    """Parse an ordinary or pass listen receipt; return (receipt, pass_no)."""
+    if (not isinstance(payload, dict) or not isinstance(payload.get('origin'), dict)
+            or set(payload) not in (RECEIPT_FIELDS, RECEIPT_FIELDS | {'pass_no'})):
+        raise Problem(400, 'invalid_listen_receipt')
+    pass_no = payload.get('pass_no')
+    if pass_no is not None:
+        identity(pass_no)
+    item = ListenReceipt(**{key: payload[key] for key in RECEIPT_FIELDS})
+    for value in (item.class_id, item.issue_no, item.station_id, item.request_no, item.segment_id):
+        identity(value)
+    units(item.seq, minimum=1)
+    return item, pass_no
 
 
 def receipt(conn, class_id, station_id, request_no):
@@ -31,12 +42,14 @@ def receipt(conn, class_id, station_id, request_no):
                    (identity(class_id), identity(station_id), identity(request_no)))
 
 
-def append_receipt(conn, issue, station_id, request_no, origin):
+def append_receipt(conn, issue, station_id, request_no, origin, pass_no=None):
     seq = conn.execute('SELECT COALESCE(MAX(seq), 0) + 1 FROM listens WHERE class_id = ? AND station_id = ?',
                        (issue['class_id'], station_id)).fetchone()[0]
     item = ListenReceipt(issue['class_id'], issue['issue_no'], station_id, request_no,
                          origin['segment_id'], seq, origin)
     body = asdict(item)
+    if pass_no is not None:
+        body['pass_no'] = pass_no
     conn.execute('INSERT INTO listens VALUES (?, ?, ?, ?, ?)',
                  (item.class_id, item.station_id, item.request_no, item.seq, dump(body)))
     return body

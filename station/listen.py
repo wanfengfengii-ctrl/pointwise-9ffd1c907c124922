@@ -10,7 +10,8 @@ def listen(conn, class_id, station_id, segment_id, request_no):
     identity(segment_id)
     previous = receipt(conn, class_id, station_id, request_no)
     if previous is not None:
-        if previous['segment_id'] != segment_id:
+        # A pass receipt is never replayable through the ordinary endpoint.
+        if previous['segment_id'] != segment_id or 'pass_no' in previous:
             raise Problem(409, 'listen_conflict')
         return previous
     issue = found(get_loaded_issue(conn, class_id), 'class_not_loaded')

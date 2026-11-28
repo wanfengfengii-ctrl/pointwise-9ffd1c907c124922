@@ -11,6 +11,8 @@ python3 -B check_project.py
 python3 -B classroom.py demo
 ```
 
+`classroom.py demo` 先跑普通额度整日演示，再跑三份联票演示（两台各办一次、实办后失答拒退、零实办退票）。
+
 手工运行时，在三个终端分别启动服务。下列数据库路径相对于项目根目录，父目录须已存在。`--sample` 补入缺失的 C1 和 R1 草稿。省去该选项时从老师自行备课开始。重复启动或补样例保留已有草稿、发行单、余额和实执。
 
 ```sh
@@ -40,6 +42,9 @@ python3 -B classroom.py console console.sqlite --port 8800 --station A=http://12
 | `/intake` | `issue_no`, `receipt` | 点收记录，`receipt` 为台端返回的完整试听实执 |
 | `/seal` | `class_id`, `issue_no`, `close_no` | 控台读取两台结束记录，返回结课件或 `pending` 与待核原因 |
 | `/close` | `close_no` | 原结课件 |
+| `/pass/open` | `issue_no`, `pass_no`, `sponsor`, `segments` | 开妥返回 `status: open` 及 `ticket`，或 `status: pending` |
+| `/pass/refund` | `pass_no`, `refund_no` | `status` 为 `refunded`、`rejected` 或 `pending` |
+| `/pass/status` | `pass_no` | 已核票状态与已核实执 |
 
 | 台端路径 | 请求字段 | 成功结果 |
 |---|---|---|
@@ -51,6 +56,7 @@ python3 -B classroom.py console console.sqlite --port 8800 --station A=http://12
 | `/receipts` | `station_id`, `class_id` | 按实际受理序排列的 `receipts` |
 | `/end` | `station_id`, `class_id`, `issue_no` | 结束记录含 `used` 和 `index`，从此停止新的试听 |
 | `/end/get` | `station_id`, `class_id` | 原结束记录 |
+| `/pass/listen` | `station_id`, `ticket`, `request_no` | 该台实办的首执，附 `pass_no` |
 
 草稿片段对象含 `segment_id`、`start`、`end`、`line`、`material`。拍位为整数半开区间，`start < end`，允许相邻区间共用端点。定版按起拍、止拍和片段号升序，保留当时的内容和素材标识。更改课件使用新草稿修订，历史版按原号读取。`allocation` 是台号到份数的映射，必须明确给出两个台，包括零份台。每课一份固定发行单，每份发行单用一个结课号续办。样例 `samples/classroom.json` 中的 R1 按 P2、P1 提交，E1 返回 P1、P2。发行 5 份给 A 后，A 先用 1 份，再调剂 2 份给 B，两台各再受理 1 次。结课时 A 已用 2、B 已用 1、各余 1。
 
