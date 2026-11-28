@@ -1,0 +1,14 @@
+{
+  "session": {"class_id": "C1", "title": "榆巷社区配音教室"},
+  "revision": {
+    "revision": "R1",
+    "segments": [
+      {"segment_id": "P2", "start": 6, "end": 9, "line": "晚风吹过窗台。", "material": "M2"},
+      {"segment_id": "P1", "start": 2, "end": 6, "line": "沿着石阶慢慢走。", "material": "M1"}
+    ]
+  },
+  "edition_no": "E1",
+  "issue": {"issue_no": "I1", "total": 5, "allocation": {"A": 5, "B": 0}},
+  "move": {"class_id": "C1", "transfer_no": "T1", "source": "A", "target": "B", "units": 2},
+  "close_no": "K1"
+}
